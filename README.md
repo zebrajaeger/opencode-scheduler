@@ -33,7 +33,7 @@ For a specific published version:
 
 ```json
 {
-  "plugins": ["@zebrajaeger/opencode-scheduler@0.2.0"]
+  "plugins": ["@zebrajaeger/opencode-scheduler@0.2.1"]
 }
 ```
 
