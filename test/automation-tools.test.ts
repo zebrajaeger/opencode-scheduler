@@ -37,6 +37,33 @@ test("automation tool inventory schemas defaults and control operations are disc
   expect((await call("automation_list", {})).result.automations).toEqual([]);
 });
 
+test("create and update describe weekday missed-start catch-up without changing required arguments", async () => {
+  const { tools } = await fixture();
+  for (const name of ["automation_create", "automation_update"]) {
+    const tool = tools.find(tool => tool.name === name)!;
+    for (const phrase of ["0 9 * * 1-5", "explicit IANA timeZone; ask if unknown", "Ask if the target is unknown",
+      "missedPolicy catch-up-once", "multiple inactive missed starts", "owning server/location activates",
+      "shared spacing", "ordinary permissions", "unresolved prior handoffs", "No automatic OpenCode launch", "failed or interrupted runs"]) expect(tool.description).toContain(phrase);
+    expect(tool.input).toMatchObject({ required: name === "automation_create" ? ["prompt", "schedule", "target"] : ["automationId"],
+      properties: { missedPolicy: { enum: ["skip", "catch-up-once"], description: expect.stringContaining("Default skip") } } });
+    expect(JSON.stringify(tool.input)).toContain("not retries of failed or interrupted runs");
+  }
+});
+
+test("German weekday once-only catch-up request persists explicit zone target and policy", async () => {
+  // Deterministic tool-boundary mapping, not certification of arbitrary model interpretation.
+  const request = "Jeden Mo-Fr um 9 Uhr Europe/Berlin prüfe hier die offenen Aufgaben; verpasste Starts so bald wie möglich nachholen, aber nur einmal.";
+  const { call, store, session } = await fixture();
+  const schedule = { kind: "cron", expression: "0 9 * * 1-5", timeZone: "Europe/Berlin" };
+  const created = await call("automation_create", { prompt: request, schedule, target: { kind: "current" }, missedPolicy: "catch-up-once" });
+  expect(created).toMatchObject({ ok: true, result: { prompt: request, recurrence: { schedule },
+    target: { kind: "current", sessionID: "ses_test" }, missedPolicy: "catch-up-once", schemaVersion: 1 } });
+  expect(store.get(created.result.id)).toEqual(created.result);
+  for (const field of ["provider", "credentials", "retryPolicy", "catchUpQueue"]) expect(created.result).not.toHaveProperty(field);
+  expect(session.prompt).not.toHaveBeenCalled();
+  expect(session.create).not.toHaveBeenCalled();
+});
+
 test("automation create and updates enforce configured minimum spacing including combined retarget", async () => {
   const { call, store } = await fixture(60);
   const input = { prompt: "Check", schedule: { kind: "interval", intervalSeconds: 30 }, target: { kind: "current" } };

@@ -28,6 +28,17 @@ See [automation scenario mapping](automation-scenario-audit.md) and [verificatio
 
 Temporary-timer status: completed across the recorded runs on 2026-11-25 with OpenCode Web/server 2.4.1 and OpenChamber Web 2.8.0 on Windows x64. The earlier partial record is retained below; the final continuation closes its timer gaps. Automation checks A01–A12 above have separate execution status in `verification.md`. The deterministic real-server suite does not replace UI/agent-language checks.
 
+## C01 — Weekday catch-up across repeated restart
+
+**Status: unexecuted manual check.** This new procedure is not covered by the recorded A01–A12 fixture pass. Record each client, OpenCode/plugin version, date, automation/target/message IDs and observed results separately. Use only a private disposable server and harmless task; never change the shared server or system clock.
+
+- Configure “Every Monday–Friday at 09:00 Europe/Berlin do XXXX here; catch up missed starts as soon as possible, once only” using `0 9 * * 1-5`, `target: { kind: "current" }` and `missedPolicy: "catch-up-once"`. Inspect the effective zone, target, policy and future slot. Leave a control definition on default `skip`.
+- Stop the owning private server/location across several weekday starts. Activate on Saturday: the catch-up definition becomes due once without waiting until Monday, while the control skips the missed dates. For a faster test, use a private deterministic clock fixture; disclose that it is fixture evidence, not real calendar waiting or arbitrary model interpretation.
+- In a separate repetition keep the target busy during activation. Inspect one pending occurrence and a future next slot, with no prepared/accepted run. Stop and reload again before that future slot, still busy: verify the same pending occurrence survives. Repeat after additional missed slots and verify no replay queue appears.
+- Make the target eligible and observe one prompt at the next normal eligibility check, respecting shared spacing and ordinary permissions. Record matching delivery and terminal evidence; after Saturday completion verify Monday 09:00 in the saved zone is next. Reload before that slot and verify no duplicate prompt for consumed dates.
+- Verify explicit pause remains paused, and failed/interrupted/unresolved runs are not automatically retried as missed starts. Do not clear uncertain admission records to force a pass. “As soon as possible” requires the owning server/location to be active; there is no external launch and no exactly-once task-success guarantee.
+- Record passed/failed/unverified for each observation, then remove only resolved disposable routines and stop only owned child processes. Leave any unavailable client or calendar path unverified.
+
 ## Safety and prerequisites
 
 - Use disposable test projects and sessions, not existing work.

@@ -17,6 +17,124 @@ async function fixture(missedPolicy: "skip" | "catch-up-once" = "skip", now = 10
   return { ...memory, ...h, store, scheduler, runtime };
 }
 
+async function reload(previous: Awaited<ReturnType<typeof fixture>>, now: number) {
+  previous.runtime.close(); previous.scheduler.close(); vi.setSystemTime(now);
+  const store = new AutomationStore(previous.storage, record().owner);
+  const scheduler = new Scheduler();
+  const runtime = new Automations(store, previous.host, scheduler);
+  instances.push({ runtime, scheduler });
+  await runtime.activate(); await runtime.settled();
+  return { ...previous, store, scheduler, runtime };
+}
+
+async function weekdayFixture(now: string) {
+  const f = await fixture("catch-up-once", Date.parse(now));
+  await f.store.mutate("a1", previous => ({ record: { ...previous!, recurrence: {
+    anchorAt: Date.parse("2026-11-20T00:00:00Z"),
+    schedule: { kind: "cron", expression: "0 9 * * 1-5", timeZone: "Europe/Berlin" },
+  }, nextOccurrence: Date.parse("2026-11-23T08:00:00Z") }, result: undefined }));
+  return f;
+}
+
+test("weekday pending catch-up survives reload before the next nominal slot without admission", async () => {
+  const f = await weekdayFixture("2026-11-27T09:00:00Z");
+  vi.mocked(f.session.get).mockResolvedValue({ ...sessionInfo("s1"), time: { created: 0, updated: 0, busy: 1 } });
+  await f.runtime.activate(); await f.runtime.settled();
+  const pending = Date.parse("2026-11-23T08:00:00Z");
+  expect(f.store.get("a1")).toMatchObject({ pendingOccurrence: pending, nextOccurrence: Date.parse("2026-11-30T08:00:00Z") });
+  expect(f.store.get("a1").run).toBeUndefined();
+  const restarted = await reload(f, Date.parse("2026-11-28T09:00:00Z"));
+  expect(restarted.store.get("a1").pendingOccurrence).toBe(pending);
+  expect(restarted.store.get("a1").run).toBeUndefined();
+  expect(f.session.prompt).not.toHaveBeenCalled();
+});
+
+test("Saturday activation catches up missed weekdays once and completed reload waits until Monday", async () => {
+  const f = await weekdayFixture("2026-11-28T09:00:00Z");
+  await f.runtime.activate(); await f.runtime.settled();
+  expect(f.session.prompt).toHaveBeenCalledOnce();
+  const run = f.store.get("a1").run!;
+  expect(run.occurrence).toBe(Date.parse("2026-11-23T08:00:00Z"));
+  await f.runtime.event({ sessionID: "s1", type: "delivered", messageId: run.messageID });
+  await f.runtime.event({ sessionID: "s1", type: "succeeded" });
+  expect(f.store.get("a1").nextOccurrence).toBe(Date.parse("2026-11-30T08:00:00Z"));
+  const restarted = await reload(f, Date.parse("2026-11-29T09:00:00Z"));
+  expect(restarted.store.get("a1").pendingOccurrence).toBeUndefined();
+  expect(restarted.store.get("a1").run).toBeUndefined();
+  expect(f.session.prompt).toHaveBeenCalledOnce();
+});
+
+test("additional offline weekday slots retain one pending catch-up until the busy target is idle", async () => {
+  const f = await weekdayFixture("2026-11-27T09:00:00Z");
+  vi.mocked(f.session.get).mockResolvedValue({ ...sessionInfo("s1"), time: { created: 0, updated: 0, busy: 1 } });
+  await f.runtime.activate(); await f.runtime.settled();
+  const restarted = await reload(f, Date.parse("2026-12-02T09:00:00Z"));
+  expect(restarted.store.get("a1")).toMatchObject({ pendingOccurrence: Date.parse("2026-11-23T08:00:00Z"),
+    nextOccurrence: Date.parse("2026-12-03T08:00:00Z"), acceptedRunCount: 0 });
+  expect(f.session.prompt).not.toHaveBeenCalled();
+  vi.mocked(f.session.get).mockResolvedValue(sessionInfo("s1"));
+  await vi.advanceTimersByTimeAsync(30_000); await restarted.runtime.settled();
+  expect(f.session.prompt).toHaveBeenCalledOnce();
+  const run = restarted.store.get("a1").run!;
+  expect(run.occurrence).toBe(Date.parse("2026-11-23T08:00:00Z"));
+  await restarted.runtime.event({ sessionID: "s1", type: "delivered", messageId: run.messageID });
+  await restarted.runtime.event({ sessionID: "s1", type: "succeeded" });
+  await vi.advanceTimersByTimeAsync(60_000); await restarted.runtime.settled();
+  expect(f.session.prompt).toHaveBeenCalledOnce();
+  expect(restarted.store.get("a1").pendingOccurrence).toBeUndefined();
+});
+
+test("weekday catch-up before the first nominal occurrence does not invent missed history", async () => {
+  const f = await weekdayFixture("2026-11-23T07:00:00Z");
+  await f.runtime.activate(); await f.runtime.settled();
+  expect(f.store.get("a1").pendingOccurrence).toBeUndefined();
+  const restarted = await reload(f, Date.parse("2026-11-23T07:30:00Z"));
+  expect(restarted.store.get("a1").nextOccurrence).toBe(Date.parse("2026-11-23T08:00:00Z"));
+  expect(f.session.prompt).not.toHaveBeenCalled();
+});
+
+test.each(["failed", "cancelled", "interrupted"] as const)("persisted %s catch-up is not retried on reload", async outcome => {
+  const f = await fixture("catch-up-once");
+  await f.runtime.activate(); await f.runtime.settled();
+  const messageID = f.store.get("a1").run!.messageID;
+  await f.runtime.event({ sessionID: "s1", type: "delivered", messageId: messageID });
+  await f.runtime.event({ sessionID: "s1", type: outcome, messageId: messageID });
+  const restarted = await reload(f, 110_000);
+  expect(f.session.prompt).toHaveBeenCalledOnce();
+  expect(restarted.store.get("a1")).toMatchObject({ lastOutcome: outcome, enabled: outcome === "interrupted", nextOccurrence: 120_000 });
+  expect(restarted.store.get("a1").run).toBeUndefined();
+  expect(restarted.store.get("a1").pendingOccurrence).toBeUndefined();
+});
+
+test("paused catch-up stays inactive across reload until explicit resume", async () => {
+  const f = await fixture("catch-up-once");
+  await f.runtime.management.pause("a1");
+  const restarted = await reload(f, 200_000);
+  expect(f.session.prompt).not.toHaveBeenCalled();
+  expect(restarted.store.get("a1")).toMatchObject({ enabled: false, pauseReason: "user-paused" });
+  await restarted.runtime.management.resume("a1"); restarted.runtime.wake(); await restarted.runtime.settled();
+  expect(f.session.prompt).toHaveBeenCalledOnce();
+});
+
+test("catch-up reload retains unresolved admission identity instead of resubmitting", async () => {
+  const f = await fixture("catch-up-once");
+  await f.runtime.activate(); await f.runtime.settled();
+  const run = f.store.get("a1").run!;
+  const restarted = await reload(f, 200_000);
+  expect(restarted.store.get("a1").run).toMatchObject({ messageID: run.messageID, occurrence: run.occurrence, phase: "unresolved" });
+  expect(f.session.prompt).toHaveBeenCalledOnce();
+});
+
+test("activation discards consumed pending and overdue timestamps after clock rollback", async () => {
+  const f = await fixture("catch-up-once", 100_000);
+  await f.store.mutate("a1", previous => ({ record: { ...previous!, pendingOccurrence: 30_000,
+    nextOccurrence: 60_000, consumedThrough: 120_000, lastOutcome: "succeeded" }, result: undefined }));
+  const restarted = await reload(f, 90_000);
+  expect(restarted.store.get("a1").pendingOccurrence).toBeUndefined();
+  expect(restarted.store.get("a1").nextOccurrence).toBe(150_000);
+  expect(f.session.prompt).not.toHaveBeenCalled();
+});
+
 test("activation skips inactive occurrences by default and preserves interval anchor", async () => {
   const { runtime, store, session } = await fixture(); await runtime.activate(); await runtime.settled();
   expect(session.prompt).not.toHaveBeenCalled(); expect(store.get("a1").nextOccurrence).toBe(120_000);

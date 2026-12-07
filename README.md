@@ -117,6 +117,10 @@ Definitions are stored using official plugin storage, **without a separate servi
 
 Pause/remove prevent future admissions but cannot retract input already accepted by OpenCode. An execution failure pauses the routine. After a restart, an old handoff that cannot be proved terminal remains visibly `unresolved`, potentially indefinitely; neither idle state nor a message in history proves completion. Resume, retargeting, and removal do not bypass that barrier. Tool approvals and provider credentials remain necessary for unattended PR checks; the scheduler itself has no GitHub integration and never auto-approves tools.
 
+**Example: weekdays with once-only catch-up.** Ask: “Every Monday–Friday at 09:00 Europe/Berlin do XXXX here. Catch up missed starts as soon as possible, but only once, not once for every missed date.” The agent uses `automation_create` with `prompt: "XXXX"`, `schedule: { "kind": "cron", "expression": "0 9 * * 1-5", "timeZone": "Europe/Berlin" }`, `target: { "kind": "current" }`, and `missedPolicy: "catch-up-once"`. If zone or target is missing, the agent must clarify it; German or English wording does not select a time zone.
+
+If several weekday starts were missed, owning-runtime activation makes **one** catch-up due, even on Saturday. An unadmitted catch-up survives another restart before the next nominal slot. Busy/unknown targets, shared spacing, ordinary permissions and unresolved prior handoffs can delay or block admission. No automatic OpenCode launch and no automatic retries of failed or interrupted runs are provided. After correlated completion, the next scheduled slot is strictly future; this is one coalesced obligation, not guaranteed exactly-once task success. The focused [C01 smoke procedure](docs/smoke-test.md) is marked unexecuted separately from earlier client evidence.
+
 <a id="en-compatibility"></a>
 ### Compatibility
 

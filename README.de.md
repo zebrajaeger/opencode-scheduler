@@ -117,6 +117,10 @@ Definitionen liegen im offiziellen Plugin-Speicher, **ohne eigenen Dienst**. Aus
 
 Pause/Löschen verhindert neue Übergaben, zieht bereits angenommenes Input aber nicht zurück. Ausführungsfehler pausieren den Ablauf. Nach einem Neustart bleibt ein nicht beweisbar abgeschlossener Auftrag sichtbar `unresolved`, möglicherweise dauerhaft; ein inaktiver Chat oder eine Nachricht im Verlauf beweist keinen Abschluss. Fortsetzen, Neu-Zuordnen und Löschen umgehen diese Sperre nicht. Tool-Freigaben und Anbieterzugangsdaten bleiben für unbeaufsichtigte PR-Prüfungen nötig; der Scheduler besitzt keine eigene GitHub-Integration und erteilt keine automatische Genehmigung.
 
+**Beispiel: werktags mit einmaligem Nachholen.** Frage: „Jeden Mo–Fr um 09:00 Uhr Europe/Berlin mache hier XXXX. Verpasste Starts so bald wie möglich nachholen, aber nur einmal, nicht einmal pro ausgefallenem Termin.“ Der Agent verwendet `automation_create` mit `prompt: "XXXX"`, `schedule: { "kind": "cron", "expression": "0 9 * * 1-5", "timeZone": "Europe/Berlin" }`, `target: { "kind": "current" }` und `missedPolicy: "catch-up-once"`. Fehlen Zeitzone oder Zielchat, muss der Agent nachfragen; die Sprache legt keine Zeitzone fest.
+
+Wurden mehrere Werktagstarts verpasst, wird bei Aktivierung des zugehörigen Runtime **ein** Nachhollauf fällig, auch am Samstag. Ein noch nicht eingereichter Nachhollauf bleibt über einen weiteren Neustart vor dem nächsten regulären Termin erhalten. Beschäftigte/ungeklärte Zielchats, gemeinsamer Mindestabstand, normale Tool-Freigaben und ungeklärte frühere Übergaben können den Start verzögern oder blockieren. Es gibt kein automatisches Starten von OpenCode und keine automatische Wiederholung fehlgeschlagener oder abgebrochener Läufe. Nach nachgewiesenem Abschluss liegt der nächste reguläre Termin in der Zukunft; einmaliges Zusammenfassen garantiert keinen exakt einmal erfolgreichen Aufgabenabschluss. Der gezielte [C01-Smoke-Ablauf (Englisch)](docs/smoke-test.md) ist getrennt von früheren Client-Nachweisen als noch nicht ausgeführt gekennzeichnet.
+
 <a id="de-kompatibilitaet"></a>
 ### Kompatibilität
 

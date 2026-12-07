@@ -44,9 +44,15 @@ export class Automations {
       if (!record.enabled || record.removed) continue;
       await this.store.mutate(record.id, previous => {
         if (!previous) return { result: undefined };
-        if (previous.missedPolicy === "catch-up-once" && previous.nextOccurrence <= this.now()) previous.pendingOccurrence = previous.nextOccurrence;
+        const now = this.now();
+        const pending = previous.missedPolicy === "catch-up-once"
+          ? [previous.pendingOccurrence, previous.nextOccurrence].filter((occurrence): occurrence is number =>
+            occurrence !== undefined && occurrence <= now && occurrence > (previous.consumedThrough ?? -Infinity))
+          : [];
+        // A future nominal slot does not invalidate an earlier unadmitted catch-up.
+        if (pending.length) previous.pendingOccurrence = Math.min(...pending);
         else delete previous.pendingOccurrence;
-        previous.nextOccurrence = nextOccurrence(previous.recurrence, this.now(), previous.consumedThrough);
+        previous.nextOccurrence = nextOccurrence(previous.recurrence, now, previous.consumedThrough);
         return { record: previous, result: undefined };
       });
     }

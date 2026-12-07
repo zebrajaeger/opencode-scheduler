@@ -14,12 +14,13 @@ const target = { oneOf: [
   ...["new-reuse", "new-each-run"].map(kind => ({ type: "object", properties: { kind: { const: kind }, title: { type: "string" } }, required: ["kind"], additionalProperties: false })),
 ] };
 const fields = { prompt: { type: "string", minLength: 1 }, label: { type: "string" }, schedule, target,
-  missedPolicy: { type: "string", enum: ["skip", "catch-up-once"], description: "Default skip; catch-up-once only when explicitly requested." } };
+  missedPolicy: { type: "string", enum: ["skip", "catch-up-once"], description: "Default skip; explicit catch-up-once coalesces inactive missed starts into one due run on owning-runtime activation, not retries of failed or interrupted runs." } };
 const automationId = { type: "string", minLength: 1 };
 
 export function automationTools(runtime: Automations): Definition[] {
   const scope = "Only this project/plugin location is accessible; any chat here can manage its automations. Definitions survive restart, but execution requires the active OpenCode server and owning location. No automatic tool approval.";
-  const targets = "Here means the invoking chat. Resolve described existing chats with automation_targets and ask when ambiguous. 'In a new chat' means new-reuse; use new-each-run only for an explicit new chat every time.";
+  const targets = "Here means the invoking chat. Ask if the target is unknown. Resolve described existing chats with automation_targets and ask when ambiguous. 'In a new chat' means new-reuse; use new-each-run only for an explicit new chat every time.";
+  const catchUp = "Monday-Friday at 09:00 uses 0 9 * * 1-5 with an explicit IANA timeZone; ask if unknown. Explicit once-only catch-up of missed starts uses missedPolicy catch-up-once: multiple inactive missed starts coalesce into one due run when the owning server/location activates again. Busy/unknown targets, shared spacing, ordinary permissions and unresolved prior handoffs can delay or block admission. No automatic OpenCode launch or retries of failed or interrupted runs.";
   function definition(name: string, description: string, properties: Record<string, unknown>, required: string[],
     action: (sessionID: string, value: Record<string, unknown>) => Promise<unknown> | unknown): Definition {
     return { name, description: `${description} ${scope}`, options: { codemode: false },
@@ -38,9 +39,9 @@ export function automationTools(runtime: Automations): Definition[] {
       } };
   }
   return [
-    definition("automation_create", `Create a durable interval or five-field cron prompt automation. Supply explicit schedule and target; calendar requires IANA timeZone. Default missedPolicy skip; no default expiry. ${targets}`, fields, ["prompt", "schedule", "target"], (sessionID, input) => runtime.targets.create(sessionID, input)),
+    definition("automation_create", `Create a durable interval or five-field cron prompt automation. Supply explicit schedule and target; calendar requires IANA timeZone. Default missedPolicy skip; no default expiry. ${catchUp} ${targets}`, fields, ["prompt", "schedule", "target"], (sessionID, input) => runtime.targets.create(sessionID, input)),
     definition("automation_list", "List durable definitions, targets, next/pending occurrences, paused/error reasons and checking/queued/running/unresolved status. Acceptance is not completion; unresolved old handoffs may remain gated indefinitely.", {}, [], () => ({ automations: runtime.management.list(), issues: runtime.store.issues })),
-    definition("automation_update", `Update an owned automation with a non-empty patch. Schedule edits reset its anchor; edits never implicitly resume. Admitted runs keep their snapshots. ${targets}`, { automationId, ...fields }, ["automationId"], async (sessionID, input) => {
+    definition("automation_update", `Update an owned automation with a non-empty patch. Schedule edits reset its anchor; edits never implicitly resume. Admitted runs keep their snapshots. ${catchUp} ${targets}`, { automationId, ...fields }, ["automationId"], async (sessionID, input) => {
       const { automationId: id, target: destination, ...patch } = input;
       if (destination !== undefined) {
         return runtime.targets.retarget(sessionID, id as string, destination, patch);
