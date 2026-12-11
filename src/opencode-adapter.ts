@@ -6,6 +6,10 @@ import { AutomationHost, selectionValidator, type AutomationSession } from "./au
 import { AutomationStore } from "./automation-store.js";
 import { Automations } from "./automations.js";
 import { automationTools } from "./automation-tools.js";
+import { ChatMessageStore } from "./chat-message-store.js";
+import { ChatMessageHost } from "./chat-message-host.js";
+import { ChatMessages } from "./chat-messages.js";
+import { chatMessageTools } from "./chat-message-tools.js";
 
 export function createHost(ctx: { session: Pick<Plugin.Context["session"], "get" | "prompt"> }): Host {
   return {
@@ -68,6 +72,16 @@ export async function setup(ctx: SetupContext): Promise<() => Promise<void>> {
   const controller = new AbortController();
   let closed = false;
   let automations: Automations | undefined;
+  let messages: ChatMessages | undefined;
+  let ready = false;
+  let streamFailed = false;
+  const pendingEvents: HostEvent[] = [];
+  scheduler.suspendDispatch();
+  const handle = async (event: HostEvent) => {
+    scheduler.event(event);
+    if (automations) await automations.event(event);
+    if (messages) await messages.event(event);
+  };
   const events = ctx.event.subscribe({ types: [
     "session.deleted", "session.execution.started", "session.execution.interrupted",
     "session.execution.succeeded", "session.execution.failed", "session.status",
@@ -79,14 +93,15 @@ export async function setup(ctx: SetupContext): Promise<() => Promise<void>> {
         if (closed) break;
         const normalized = normalizeEvent(event);
         if (normalized) {
-          scheduler.event(normalized);
-          if (automations) await automations.event(normalized);
+          if (!ready) pendingEvents.push(normalized);
+          else await handle(normalized);
         }
       }
-      if (!closed) { scheduler.failEventStream("Event subscription ended; timer dispatch disabled"); automations?.failEventStream(); }
+      if (!closed) { streamFailed = true; scheduler.failEventStream("Event subscription ended; timer dispatch disabled"); automations?.failEventStream(); await messages?.failEventStream(); }
     } catch (error) {
-      if (!closed) scheduler.failEventStream(`Event subscription failed: ${String(error).slice(0, 300)}`);
+      if (!closed) { streamFailed = true; scheduler.failEventStream(`Event subscription failed: ${String(error).slice(0, 300)}`); }
       if (!closed) automations?.failEventStream();
+      if (!closed) await messages?.failEventStream();
     }
   })();
   scheduler.connect(createHost(ctx));
@@ -98,18 +113,27 @@ export async function setup(ctx: SetupContext): Promise<() => Promise<void>> {
     const store = new AutomationStore(ctx.storage, location);
     await store.load();
     automations = new Automations(store, new AutomationHost(ctx.session, location, selectionValidator(ctx, location)), scheduler);
+    const messageStore = new ChatMessageStore(ctx.storage, location);
+    await messageStore.load();
+    messages = new ChatMessages(messageStore, new ChatMessageHost(ctx.session, location), Date.now, scheduler);
     await automations.activate();
+    await messages.activate();
+    if (streamFailed) { automations.failEventStream(); await messages.failEventStream(); }
+    while (pendingEvents.length) await handle(pendingEvents.shift()!);
+    ready = true;
     const registration = await ctx.tool.transform(editor => {
       for (const tool of timerTools(scheduler, location)) editor.add(tool);
       for (const tool of automationTools(automations!)) editor.add(tool);
+      for (const tool of chatMessageTools(messages!)) editor.add(tool);
     });
+    scheduler.resumeDispatch(); automations.wake(); messages.wake();
     return async () => {
       if (closed) return;
-      closed = true; automations?.close(); scheduler.close(); controller.abort();
+      closed = true; automations?.close(); messages?.close(); scheduler.close(); controller.abort();
       await registration.dispose();
     };
   } catch (error) {
-    closed = true; automations?.close(); scheduler.close(); controller.abort();
+    closed = true; automations?.close(); messages?.close(); scheduler.close(); controller.abort();
     throw error;
   }
 }

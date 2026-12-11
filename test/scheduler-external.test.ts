@@ -67,3 +67,29 @@ test("disabled due timers and unrelated sessions do not block automation admissi
   vi.setSystemTime(60_000);
   expect(scheduler.reserveExternal(owner, "automation")).toBe(true);
 });
+
+test("mixed producers select oldest eligibility with stable ties and retain cooldown", async () => {
+  vi.useFakeTimers(); vi.setSystemTime(0);
+  const scheduler = new Scheduler(); instances.push(scheduler);
+  const owner = { sessionID: "s1", projectID: "p1", directory: "/project" };
+  const host: Host = { messageId: () => "timer-host", inspect: vi.fn(async () => ({ owner, state: "idle" as const })), prompt: vi.fn(async () => {}) };
+  scheduler.suspendDispatch(); scheduler.connect(host);
+  scheduler.start(owner, { mode: "once", delaySeconds: 30, prompt: "Timer" });
+  scheduler.setExternalCandidates("chat", [{ owner, id: "chat", due: 10_000 }]);
+  scheduler.setExternalCandidates("automation", [{ owner, id: "auto", due: 20_000 }]);
+  await vi.advanceTimersByTimeAsync(60_000); expect(host.prompt).not.toHaveBeenCalled();
+  expect(scheduler.reserveExternal(owner, "blocked", false, 10_000, { producer: "chat", id: "chat" })).toBe(false);
+  scheduler.resumeDispatch();
+  expect(scheduler.reserveExternal(owner, "auto-host", false, 20_000, { producer: "automation", id: "auto" })).toBe(false);
+  expect(scheduler.reserveExternal(owner, "chat-host", false, 10_000, { producer: "chat", id: "chat" })).toBe(true);
+  scheduler.releaseExternal("s1", "chat-host");
+  expect(scheduler.reserveExternal(owner, "auto-host", false, 20_000, { producer: "automation", id: "auto" })).toBe(false);
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(scheduler.reserveExternal(owner, "auto-host", false, 20_000, { producer: "automation", id: "auto" })).toBe(true);
+  scheduler.releaseExternal("s1", "auto-host"); await vi.advanceTimersByTimeAsync(30_000); expect(host.prompt).toHaveBeenCalledOnce();
+  const other = { ...owner, sessionID: "other" };
+  scheduler.setExternalCandidates("chat", [{ owner: other, id: "z", due: 0 }]);
+  scheduler.setExternalCandidates("automation", [{ owner: other, id: "a", due: 0 }]);
+  expect(scheduler.reserveExternal(other, "z", false, 0, { producer: "chat", id: "z" })).toBe(false);
+  expect(scheduler.reserveExternal(other, "a", false, 0, { producer: "automation", id: "a" })).toBe(true);
+});

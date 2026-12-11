@@ -115,25 +115,45 @@ export class Scheduler {
   private host: Host | undefined;
   private eventStreamFailed = false;
   private readonly externalReservations = new Map<string, Set<string>>();
+  private readonly externalCandidates = new Map<string, { owner: Owner; id: string; due: number }[]>();
+  private suspended = false;
 
-  reserveExternal(owner: Owner, runID: string, recovery = false, occurrence = this.now()): boolean {
+  suspendDispatch(): void { this.suspended = true; }
+  dispatchEnabled(): boolean { return !this.closed && !this.suspended && !this.eventStreamFailed; }
+  resumeDispatch(): void { this.suspended = false; this.pulse(); }
+  setExternalCandidates(producer: string, candidates: { owner: Owner; id: string; due: number }[]): void {
+    this.externalCandidates.set(producer, candidates.map(candidate => ({ ...candidate, owner: { ...candidate.owner } })));
+  }
+  private firstCandidate(sessionID: string): string | undefined {
+    const candidates = [...this.timers.values()].filter(timer => timer.owner.sessionID === sessionID && timer.status !== "disabled" && timer.expiresAt > this.now() && timer.nextDueAt <= this.now())
+      .map(timer => ({ key: `timer:${timer.id}`, due: timer.nextDueAt }));
+    for (const [producer, entries] of this.externalCandidates) for (const entry of entries) {
+      if (entry.owner.sessionID === sessionID && entry.due <= this.now()) candidates.push({ key: `${producer}:${entry.id}`, due: entry.due });
+    }
+    return candidates.sort((a, b) => a.due - b.due || a.key.localeCompare(b.key))[0]?.key;
+  }
+
+  reserveExternal(owner: Owner, runID: string, recovery = false, occurrence = this.now(), candidate?: { producer: string; id: string }): boolean {
     if (this.closed || this.eventStreamFailed) return false;
+    if (!recovery && this.suspended) return false;
     let session = this.sessions.get(owner.sessionID);
     if (!session) {
       session = { owner: { ...owner }, state: "unknown", generation: 0, nextAllowedAt: 0 };
       this.sessions.set(owner.sessionID, session);
     }
     if (!recovery && (session.reservation || this.externalReservations.has(owner.sessionID) || session.nextAllowedAt > this.now())) return false;
+    if (!recovery && candidate && this.firstCandidate(owner.sessionID) !== `${candidate.producer}:${candidate.id}`) return false;
     // External and timer deadlines use different callbacks. If the external
     // callback wins the race, still give an older due timer its reservation.
     // Recovery barriers must bypass this selection and be installed first.
-    if (!recovery && this.host && [...this.timers.values()].some(timer =>
+    if (!recovery && !candidate && this.host && [...this.timers.values()].some(timer =>
       sameOwner(timer.owner, owner) && timer.status !== "disabled" && timer.expiresAt > this.now() &&
       timer.nextDueAt <= this.now() && timer.nextDueAt <= occurrence)) {
       this.pulse();
       return false;
     }
     const reservations = this.externalReservations.get(owner.sessionID) ?? new Set<string>();
+    if (candidate) this.externalCandidates.set(candidate.producer, (this.externalCandidates.get(candidate.producer) ?? []).filter(entry => entry.id !== candidate.id));
     reservations.add(runID); this.externalReservations.set(owner.sessionID, reservations); this.armExpiry();
     return true;
   }
@@ -264,6 +284,7 @@ export class Scheduler {
     for (const session of this.sessions.values()) if (session.watchdog !== undefined) clearTimeout(session.watchdog);
     this.sessions.clear();
     this.externalReservations.clear();
+    this.externalCandidates.clear();
     if (this.expiryTimeout !== undefined) clearTimeout(this.expiryTimeout);
     this.expiryTimeout = undefined;
   }
@@ -340,10 +361,11 @@ export class Scheduler {
 
   private pulse(): void {
     this.expire();
-    if (this.closed || !this.host || this.eventStreamFailed) { this.armExpiry(); return; }
+    if (this.closed || this.suspended || !this.host || this.eventStreamFailed) { this.armExpiry(); return; }
     const due = [...this.timers.values()].filter(timer => timer.status !== "disabled" && timer.nextDueAt <= this.now())
       .sort((a, b) => a.nextDueAt - b.nextDueAt || a.createdAt - b.createdAt || a.id.localeCompare(b.id));
     for (const timer of due) {
+      if (this.firstCandidate(timer.owner.sessionID) !== `timer:${timer.id}`) { if (timer.status !== "in-flight") timer.status = "deferred"; continue; }
       const session = this.sessions.get(timer.owner.sessionID)!;
       if (session.reservation || this.externalReservations.has(timer.owner.sessionID) || session.nextAllowedAt > this.now()) { if (timer.status !== "in-flight") timer.status = "deferred"; continue; }
       const reservation: Reservation = {

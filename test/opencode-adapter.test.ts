@@ -12,6 +12,8 @@ import { Tool } from "@opencode/schema/tool";
 import { memoryStorage, record } from "./automation-store.test.js";
 import { AutomationStore } from "../src/automation-store.js";
 import { hostFixture } from "./automation-host.test.js";
+import { ChatMessageStore } from "../src/chat-message-store.js";
+import { message } from "./chat-message.test.js";
 
 afterEach(() => vi.useRealTimers());
 
@@ -67,8 +69,8 @@ test("setup subscribes before registration and each location receives one indepe
   const closeFirst = await setup(first.ctx);
   const closeSecond = await setup(second.ctx);
   expect(first.calls).toEqual(["subscribe", "tools"]);
-  expect(first.tools).toHaveLength(12);
-  expect(second.tools).toHaveLength(12);
+  expect(first.tools).toHaveLength(18);
+  expect(second.tools).toHaveLength(18);
   await closeFirst(); await closeFirst(); await closeSecond();
   expect(first.dispose).toHaveBeenCalledTimes(1);
   expect(second.dispose).toHaveBeenCalledTimes(1);
@@ -138,4 +140,25 @@ test("unload preserves automation records and rejects late mutations on the reti
   const restored = new AutomationStore(fixture.ctx.storage, record().owner); await restored.load();
   expect(restored.get("a1").pauseReason).toBe("user-paused");
   store.close(); await expect(store.mutate("a1", previous => ({ record: previous!, result: undefined }))).rejects.toThrow("closed");
+});
+
+test("startup restores mixed recovery barriers before pending message dispatch and unload preserves records", async () => {
+  vi.useFakeTimers(); vi.setSystemTime(100);
+  const fixture = setupFixture("/project"), owner = record().owner;
+  const schedules = new AutomationStore(fixture.ctx.storage, owner); await schedules.load();
+  await schedules.mutate("old", () => ({ record: { ...record("old"), run: { occurrence: 0, revision: 1, sessionID: "b", messageID: "old-host", prompt: "Old", phase: "queued", accepted: true, delivered: false } }, result: undefined }));
+  const messages = new ChatMessageStore(fixture.ctx.storage, owner); await messages.load();
+  await messages.accept(message());
+  const close = await setup(fixture.ctx); await vi.advanceTimersByTimeAsync(60_000);
+  expect(fixture.ctx.session.prompt).not.toHaveBeenCalled();
+  await close(); expect(vi.getTimerCount()).toBe(0);
+  const restored = new ChatMessageStore(fixture.ctx.storage, owner); await restored.load(); expect(restored.get("m1").transport).toBe("pending");
+});
+
+test("registration failure aborts subscription and stops pending dispatch", async () => {
+  vi.useFakeTimers();
+  const fixture = setupFixture("/project"), store = new ChatMessageStore(fixture.ctx.storage, record().owner); await store.load(); await store.accept(message());
+  vi.spyOn(fixture.ctx.tool, "transform").mockRejectedValueOnce(new Error("Registration failed"));
+  await expect(setup(fixture.ctx)).rejects.toThrow("Registration failed");
+  await vi.advanceTimersByTimeAsync(60_000); expect(fixture.ctx.session.prompt).not.toHaveBeenCalled(); expect(vi.getTimerCount()).toBe(0);
 });

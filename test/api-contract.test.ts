@@ -2,6 +2,9 @@ import type { Plugin } from "@opencode/plugin";
 import type { Plugin as Plugin241 } from "opencode-plugin-241";
 import { SessionMessage } from "@opencode/schema/session-message";
 import { expect, test } from "vitest";
+import { chatMessageTools } from "../src/chat-message-tools.js";
+import { ChatMessageHost } from "../src/chat-message-host.js";
+import type { ChatMessages } from "../src/chat-messages.js";
 
 type Context232 = Plugin.Context;
 type Context241 = Plugin241.Context;
@@ -36,6 +39,20 @@ function compileHostContract(ctx: Context232 | Context241) {
     delivery: "queue",
     metadata: { scheduler: { timerId: "timer-1" } },
   });
+}
+
+function compileMessagingContract(ctx: Context232 | Context241, runtime: ChatMessages) {
+  const owner = { projectID: "p", directory: "/project" };
+  const host = new ChatMessageHost(ctx.session, owner);
+  void ctx.storage.set("chat-messages/v1/contract", { schemaVersion: 1 });
+  void ctx.storage.scan({ prefix: "chat-messages/v1/", limit: 100 });
+  void host.candidates("sender", { search: "peer", limit: 20 });
+}
+function compileMessagingTools232(ctx: Context232, runtime: ChatMessages) {
+  return ctx.tool.transform(editor => { for (const tool of chatMessageTools(runtime)) editor.add(tool); });
+}
+function compileMessagingTools241(ctx: Context241, runtime: ChatMessages) {
+  return ctx.tool.transform(editor => { for (const tool of chatMessageTools(runtime)) editor.add(tool); });
 }
 
 function compileSubscriptions(ctx232: Context232, ctx241: Context241) {
@@ -83,6 +100,8 @@ test("official message IDs are unique and plugin sessions do not expose inbox", 
   expect(noInbox).toEqual([true, true]);
   expect(noLog).toEqual([true, true]);
   expect(typeof compileAutomationContract).toBe("function");
+  expect(typeof compileMessagingContract).toBe("function");
+  expect(typeof compileMessagingTools232).toBe("function"); expect(typeof compileMessagingTools241).toBe("function");
   // Referencing the compile-only contract keeps it in the checked test source;
   // it must not execute network/session operations in this unit test.
   expect(typeof compileHostContract).toBe("function");

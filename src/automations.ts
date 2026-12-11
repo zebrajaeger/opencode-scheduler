@@ -63,8 +63,10 @@ export class Automations {
     if (this.timeout !== undefined) clearTimeout(this.timeout);
     this.timeout = undefined;
     if (this.closed || this.streamFailed) return;
-    if (this.checking.size === 0 && this.store.list().length === 0) return;
     const records = this.store.list().filter(record => record.enabled && !record.run && !record.pendingSetup && !this.checking.has(record.id));
+    this.scheduler.setExternalCandidates("automation", this.store.list().filter(record => record.enabled && !record.run && !record.pendingSetup && record.target.kind !== "new-each-run")
+      .map(record => ({ owner: { ...record.owner, sessionID: record.target.kind === "new-each-run" ? "" : record.target.sessionID }, id: record.id, due: record.pendingOccurrence ?? record.nextOccurrence })));
+    if (!this.scheduler.dispatchEnabled()) return;
     const due = records.filter(record => record.pendingOccurrence !== undefined || record.nextOccurrence <= this.now())
       .sort((a, b) => (a.pendingOccurrence ?? a.nextOccurrence) - (b.pendingOccurrence ?? b.nextOccurrence) || a.createdAt - b.createdAt || a.id.localeCompare(b.id));
     for (const record of due) {
@@ -109,7 +111,7 @@ export class Automations {
         const info = await this.host.inspect(sessionID);
         if (!valid() || sessionState(info) !== "idle") return;
         messageID = this.host.messageID();
-        reserved = this.scheduler.reserveExternal({ ...snapshot.owner, sessionID }, messageID, false, occurrence);
+        reserved = this.scheduler.reserveExternal({ ...snapshot.owner, sessionID }, messageID, false, occurrence, { producer: "automation", id: snapshot.id });
         if (!reserved) return;
       }
       if (!valid()) return;
@@ -209,6 +211,6 @@ export class Automations {
   }
 
   failEventStream(): void { this.streamFailed = true; if (this.timeout !== undefined) clearTimeout(this.timeout); this.timeout = undefined; }
-  close(): void { this.closed = true; if (this.timeout !== undefined) clearTimeout(this.timeout); this.timeout = undefined; this.store.close(); }
+  close(): void { this.closed = true; this.scheduler.setExternalCandidates("automation", []); if (this.timeout !== undefined) clearTimeout(this.timeout); this.timeout = undefined; this.store.close(); }
   async settled(): Promise<void> { await Promise.all(this.tasks.values()); }
 }

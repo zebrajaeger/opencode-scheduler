@@ -121,6 +121,18 @@ Pause/remove prevent future admissions but cannot retract input already accepted
 
 If several weekday starts were missed, owning-runtime activation makes **one** catch-up due, even on Saturday. An unadmitted catch-up survives another restart before the next nominal slot. Busy/unknown targets, shared spacing, ordinary permissions and unresolved prior handoffs can delay or block admission. No automatic OpenCode launch and no automatic retries of failed or interrupted runs are provided. After correlated completion, the next scheduled slot is strictly future; this is one coalesced obligation, not guaranteed exactly-once task success. The focused [C01 smoke procedure](docs/smoke-test.md) is marked unexecuted separately from earlier client evidence.
 
+### Inter-chat messages (unreleased)
+
+Connect **existing independent chats** in the same project and directory, without OpenChamber. Use subagents for newly delegated work; use messages when another chat already owns useful context. Workspace identity namespaces storage but is not an extra target eligibility boundary.
+
+Tools: `chat_targets`, `chat_send`, `chat_reply`, `chat_messages`, `chat_message`, `chat_cancel`. Resolve a description to a unique existing ID; clarify ambiguous matches. Example: `chat_send({ sessionID: "ses_backend", text: "Review the v2 API contract", kind: "request", idempotencyKey: "review-v2" })`. The recipient can answer after delivery with `chat_reply({ messageID: "<request-id>", text: "Reviewed", kind: "result", outcome: "succeeded", idempotencyKey: "review-v2-result" })`; the destination is derived automatically. Questions and updates use the same reply tool.
+
+Sends persist before returning and never wait for the other chat. Acceptance, queued delivery, execution outcome, and explicit task result are separate. Normal queued delivery preserves history, model, agent, permissions and location. Only sender/recipient can inspect content; only the sender can cancel before admission intent. Messages, timers and automations share session serialization and cooldown (default 30 seconds).
+
+Pending work survives restart without automatic expiry; terminal history and idempotency keys are retained. The owning runtime must be active. A possible old handoff stays `unresolved` until proved terminal, potentially blocking that target indefinitely; there is no blind replay or exactly-once task guarantee. No automatic replies, new chats, approval bypass, OpenCode startup, or cross-project/worktree/server coordination.
+
+Limits: 16,384 UTF-8 bytes per message; 1–128-character idempotency key; 100 outstanding messages per target, 1,000 per location; reply depth 16; pages default 20/max 100. Identical retries reuse the original ID. See [message contracts and verification](docs/chat-messaging.md). Isolated round-trip, recovery/contention and downgrade/re-enable checks passed on Windows x64 with OpenCode 2.3.2 and 2.4.1; an additional basic round trip passed on 2.4.5. After a foreground crash the host may need ordinary chat activation to settle stale busy state; the plugin does not override it.
+
 <a id="en-compatibility"></a>
 ### Compatibility
 
